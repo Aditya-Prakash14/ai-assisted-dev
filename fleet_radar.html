@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Radar - KM-Waechter</title>
+<style>
+  :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8;
+          --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:18px 28px; border-bottom:1px solid var(--line); display:flex; gap:16px;
+           align-items:center; flex-wrap:wrap; }
+  h1 { margin:0; font-size:22px; }
+  .rule { margin-left:auto; color:var(--muted); font-size:13px; }
+  .rule b { color:var(--text); }
+  nav { display:flex; gap:4px; padding:0 28px; border-bottom:1px solid var(--line); }
+  nav button { background:none; border:0; color:var(--muted); padding:12px 18px; font:inherit;
+               cursor:pointer; border-bottom:3px solid transparent; }
+  nav button.active { color:var(--text); border-bottom-color:var(--blue); }
+  main { padding:24px 28px; max-width:1200px; margin:0 auto; }
+  section { display:none; } section.active { display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-bottom:20px; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .kpi .n { font-size:28px; font-weight:700; } .kpi .l { color:var(--muted); font-size:13px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:20px; }
+  .controls { display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+  .controls input[type=range] { width:260px; }
+  .controls input[type=text] { background:var(--bg); border:1px solid var(--line); color:var(--text);
+                               border-radius:6px; padding:6px 10px; }
+  .hint { color:var(--muted); font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .car { background:var(--panel); border:1px solid var(--line); border-left:6px solid var(--green);
+         border-radius:8px; padding:10px 12px; }
+  .car.warn { border-left-color:var(--amber); } .car.hot { border-left-color:var(--red); }
+  .car .id { font-weight:600; } .car .w { font-size:20px; font-weight:700; }
+  .car .m { color:var(--muted); font-size:12px; }
+  .badge { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:99px;
+           background:var(--red); color:#fff; margin-left:6px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:13px; }
+  footer { color:var(--muted); font-size:12px; padding:0 28px 28px; max-width:1200px; margin:0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fleet Radar</h1>
+  <span class="hint">KM-Waechter, live on the real service rules</span>
+  <span class="rule" id="rule"></span>
+</header>
+<nav>
+  <button class="active" data-tab="radar">Fleet Radar</button>
+  <button data-tab="oracle">Breakdown Oracle</button>
+</nav>
+<main>
+  <section id="radar" class="active">
+    <div class="kpis">
+      <div class="kpi"><div class="n" id="k-count">-</div><div class="l">cars in the fleet</div></div>
+      <div class="kpi"><div class="n" id="k-due">-</div><div class="l">due now (official rule)</div></div>
+      <div class="kpi"><div class="n" id="k-avg">-</div><div class="l">average wear</div></div>
+      <div class="kpi"><div class="n" id="k-what">-</div><div class="l" id="k-what-l">due at the what-if limit</div></div>
+    </div>
+    <div class="panel controls">
+      <label>What-if warning limit: <b id="thr-label"></b>
+        <input type="range" id="thr" min="40" max="100" step="1"></label>
+      <input type="text" id="find" placeholder="Find a car, e.g. VOS-1822">
+      <span class="hint">The slider only recolours the page. The official rule and settings.cfg are never changed.</span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <section id="oracle">
+    <div class="panel">Breakdown Oracle loads here.</div>
+  </section>
+</main>
+<footer>Wear comes from km_wachter.wear_percent, the due flag from km_wachter.needs_service, the totals from
+  fleet_report.fleet_summary, and the risk score from analyze.py. Data: fleet_history.csv (120 cars).</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let data = null;
+
+function show(tab) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("active", s.id === tab));
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function renderRadar() {
+  const thr = Number($("thr").value);
+  const q = $("find").value.trim().toLowerCase();
+  $("thr-label").textContent = thr + "%";
+  const official = data.rule.warn_at_percent;
+  $("k-what").textContent = data.cars.filter((c) => c.wear >= thr).length;
+  $("k-what-l").textContent = thr === official ? "due at the official limit" : "due at " + thr + "% (what-if)";
+
+  const grid = $("grid");
+  grid.replaceChildren();
+  const cars = [...data.cars].sort((a, b) => b.wear - a.wear).filter((c) => c.id.toLowerCase().includes(q));
+  for (const c of cars) {
+    const card = el("div", "car" + (c.wear >= thr ? " hot" : c.wear >= thr - 15 ? " warn" : ""));
+    const top = el("div", "id", c.id);
+    if (c.due) top.append(el("span", "badge", "DUE"));
+    card.append(top, el("div", "w", c.wear.toFixed(1) + "%"),
+      el("div", "m", c.km_since_service.toLocaleString() + " km since service"));
+    card.title = c.id + ": " + c.odometer_km.toLocaleString() + " km total, " + c.avg_daily_km + " km/day, load " + c.load_factor;
+    grid.append(card);
+  }
+}
+
+async function init() {
+  data = await (await fetch("/api/fleet")).json();
+  const r = data.rule;
+  $("rule").replaceChildren("Official rule: service every ", el("b", "", r.interval_km.toLocaleString() + " km"),
+    ", warn at ", el("b", "", r.warn_at_percent + "%"));
+  $("k-count").textContent = data.summary.count;
+  $("k-due").textContent = data.summary.due;
+  $("k-avg").textContent = data.summary.average_wear.toFixed(1) + "%";
+  $("thr").value = r.warn_at_percent;
+  $("thr").addEventListener("input", renderRadar);
+  $("find").addEventListener("input", renderRadar);
+  renderRadar();
+}
+init();
+</script>
+</body>
+</html>
