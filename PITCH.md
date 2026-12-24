@@ -14,8 +14,10 @@ warning limit are unchanged.
 - **Insurers and telematics vendors** who want a transparent, explainable breakdown-risk signal.
 
 ## What it is worth to them
-- **One screen instead of a nightly printout.** Every car, colour-coded by wear, with a what-if slider to
-  see how many cars a stricter limit would pull in, without changing the official rule.
+- **One screen instead of a nightly printout.** Every car, colour-coded by wear, with a what-if slider
+  (80% down to 60%) to see how many more cars a stricter limit would pull in, without changing the official rule.
+- **The 80% rule, graded against reality.** A small table shows the rule flagged 32 cars and 17 of them
+  (53%) later broke down, against 10% of the 88 it did not flag. It missed 9 of the 26 breakdowns.
 - **It shows what does not matter.** In the 120-car history, total mileage and age made no difference
   (averages of 53,448 vs 53,302 km and 5.88 vs 5.89 years for broken vs healthy cars). Distance since the
   last service (11,678 vs 7,261 km) and hard driving (daily km, load) did. Teams stop servicing by "old and

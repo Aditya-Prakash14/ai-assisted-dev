@@ -82,6 +82,13 @@
 
   <section id="oracle">
     <div class="panel">
+      <h2>80% rule vs. the data</h2>
+      <div class="hint">How the official rule did against what actually happened to these 120 cars.</div>
+      <table id="rvd"></table>
+      <div class="big" id="rvd-claim"></div>
+      <div class="hint" id="rvd-note"></div>
+    </div>
+    <div class="panel">
       <h2>What actually predicts a breakdown?</h2>
       <div class="hint">Separation: how often a broken car scores higher than a healthy one on that column.
         0.50 (the line) = no signal at all.</div>
@@ -96,7 +103,7 @@
         <table id="watch"></table>
       </div>
       <div class="panel">
-        <h2>Top 10 by risk score (0-100)</h2>
+        <h2>Fix these first: top 10 by risk score (0-100)</h2>
         <div class="hint" id="top-note"></div>
         <table id="top"></table>
       </div>
@@ -184,6 +191,23 @@ function renderOracle() {
     ". On its own the score separates broken from healthy cars at " + data.score_separation.toFixed(2) + " (0.5 = useless).";
 
   const byRisk = [...data.cars].sort((a, b) => b.risk - a.risk);
+
+  const flagged = data.cars.filter((c) => c.due);
+  const unflagged = data.cars.filter((c) => !c.due);
+  const hits = (list) => list.filter((c) => c.broke_down).length;
+  const topSame = byRisk.slice(0, flagged.length);
+  fillTable($("rvd"), ["Group", "Cars", "Later broke down", "Breakdown rate"], [
+    ["Flagged by the " + data.rule.warn_at_percent + "% rule", flagged.length, hits(flagged), pct(hits(flagged), flagged.length)],
+    ["NOT flagged by the rule", unflagged.length, hits(unflagged), pct(hits(unflagged), unflagged.length)],
+    ["Risk score's top " + flagged.length + " (same list size)", topSame.length, hits(topSame), pct(hits(topSame), topSame.length)],
+  ]);
+  const missed = hits(unflagged);
+  const extra = byRisk.filter((c) => !c.due).slice(0, 10).filter((c) => c.broke_down).length;
+  $("rvd-claim").replaceChildren(el("b", "", "The rule missed " + missed + " of " + data.broke_total),
+    " breakdowns. Adding the Oracle's 10-car watchlist would have caught " + extra + " of them.");
+  $("rvd-note").textContent = "The rule is a good alarm (" + pct(hits(flagged), flagged.length) + " of flagged cars broke down, versus " +
+    pct(hits(unflagged), unflagged.length) + " of the rest). At the same list size the risk score catches about the same number, " +
+    "so the value is the extra watchlist and the ranking, not a replacement for the rule.";
   const rest = data.cars.filter((c) => !c.due);
   const watch = byRisk.filter((c) => !c.due).slice(0, 10);
   const watchHits = watch.filter((c) => c.broke_down).length;
@@ -199,11 +223,14 @@ function renderOracle() {
     c.broke_down ? el("span", "yes", "broke down") : "-"];
   const head = ["Car", "Wear", "Risk", "Since service", "Daily", "Later"];
   fillTable($("watch"), head, watch.map(row));
+  const rankedRow = (c, i) => [String(i + 1), c.id, c.risk.toFixed(0), c.wear.toFixed(0) + "%",
+    c.due ? el("span", "badge", "DUE") : "not yet", c.km_since_service.toLocaleString() + " km, " + c.avg_daily_km + " km/day",
+    c.broke_down ? el("span", "yes", "broke down") : "-"];
 
   const top = byRisk.slice(0, 10);
   $("top-note").textContent = top.filter((c) => c.due).length + " of the top 10 are already flagged by the 80% rule; " +
     "the rule alone flagged " + data.broke_flagged_by_rule + " of the " + data.broke_total + " cars that later broke down.";
-  fillTable($("top"), head, top.map((c) => row(c)));
+  fillTable($("top"), ["#", "Car", "Risk", "Wear", "80% rule", "Why", "Later"], top.map(rankedRow));
 }
 
 async function init() {
