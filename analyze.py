@@ -1,24 +1,55 @@
 # analyze.py
-# Make KM-Waechter smarter. The 80% rule only warns you once a car is nearly worn. Here you find
-# which cars are most likely to break down SOON, from their history, and rank them by risk, so the
-# fleet team fixes the risky ones first.
+# SUMMARY: km since last service matters most (broken cars: ~11,700 km vs ~7,300 healthy), then hard driving (daily km, load factor).
+# Total mileage and age do NOT matter: broken and healthy cars have the same averages (53,400 km, 5.9 years).
 #
-# fleet_history.csv has one row per car (120 of them) and a "broke_down" column (1 = it later
-# broke down).
-#
-# TODO(you), with IBM Bob and pandas:
-#   1. Load fleet_history.csv.
-#   2. Find which columns actually separate the cars that broke down from those that did not.
-#      Do not assume. Compare the two groups column by column and let the numbers answer.
-#      (Total mileage and age look like the obvious answers. Check whether they really are.)
-#   3. Build a simple risk score from 0 to 100 for each car, from the columns that DO separate.
-#      No heavy machine learning needed.
-#   4. Print the cars ranked by risk, highest first.
-#   5. Write a two-line summary at the top of this file: which factors matter most, and why.
+# Steps: 1) compare broken vs healthy cars per column, 2) keep only columns that separate them,
+# 3) score each car 0-100 from those columns, 4) print the 10 riskiest cars.
 
 import pandas as pd
 
-df = pd.read_csv("fleet_history.csv")
-print(df.head())
+MIN_SEPARATION = 0.10   # a column must beat a coin flip (AUC 0.5) by at least this much to count
 
-# your analysis here
+df = pd.read_csv("fleet_history.csv")
+columns = [c for c in df.columns if c not in ("car_id", "broke_down")]
+broke = df["broke_down"] == 1
+
+
+def separation(values: pd.Series) -> float:
+    """Chance that a random broken car has a higher value than a random healthy one (0.5 = none)."""
+    a, b = values[broke], values[~broke]
+    wins = sum((b < x).sum() + 0.5 * (b == x).sum() for x in a)
+    return wins / (len(a) * len(b))
+
+
+# Step 1: compare the two groups, column by column.
+rows = []
+for c in columns:
+    rows.append({
+        "column": c,
+        "broken_mean": df.loc[broke, c].mean(),
+        "healthy_mean": df.loc[~broke, c].mean(),
+        "separation": separation(df[c]),
+    })
+report = pd.DataFrame(rows).set_index("column")
+report["strength"] = (report["separation"] - 0.5).abs()
+report["separates"] = report["strength"] >= MIN_SEPARATION
+print(f"{len(df)} cars, {broke.sum()} broke down\n")
+print(report.round(2).to_string(), "\n")
+
+# Step 2: the score uses only the separating columns, each weighted by how strongly it separates.
+used = report[report["separates"]]
+weights = used["strength"] / used["strength"].sum()
+print("Score weights:", ", ".join(f"{c} {w:.0%}" for c, w in weights.items()), "\n")
+
+# Percentile rank (0-1) makes the columns comparable and ignores outliers; +1 sign = higher is riskier.
+sign = (used["separation"] > 0.5).map({True: 1, False: -1})
+ranks = pd.DataFrame({c: df[c].rank(pct=True) if sign[c] > 0 else 1 - df[c].rank(pct=True) for c in used.index})
+df["risk"] = (ranks * weights).sum(axis=1) * 100
+print(f"Check: the score on its own separates broken from healthy cars with {separation(df['risk']):.2f} "
+      "(0.5 = useless, 1.0 = perfect)\n")
+
+# Step 3: rank, highest risk first.
+top = df.sort_values("risk", ascending=False).head(10)
+print("Top 10 riskiest cars:")
+print(top[["car_id", "risk", "km_since_service", "avg_daily_km", "load_factor", "broke_down"]]
+      .round({"risk": 1}).to_string(index=False))
