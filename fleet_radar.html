@@ -41,6 +41,16 @@
   th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
   th { color:var(--muted); font-weight:500; font-size:13px; }
   footer { color:var(--muted); font-size:12px; padding:0 28px 28px; max-width:1200px; margin:0 auto; }
+  h2 { margin:0 0 4px; font-size:17px; }
+  .bar { background:var(--bg); border-radius:4px; height:10px; width:180px; position:relative; }
+  .bar i { display:block; height:100%; border-radius:4px; background:var(--blue); }
+  .bar.off i { background:var(--muted); }
+  .bar::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--text); opacity:.5; }
+  .tag { font-size:11px; padding:1px 7px; border-radius:99px; background:var(--green); color:#04210f; font-weight:700; }
+  .tag.off { background:var(--line); color:var(--muted); }
+  .big { font-size:17px; margin:6px 0 2px; } .big b { color:var(--amber); }
+  .yes { color:var(--red); font-weight:700; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:20px; }
 </style>
 </head>
 <body>
@@ -71,7 +81,28 @@
   </section>
 
   <section id="oracle">
-    <div class="panel">Breakdown Oracle loads here.</div>
+    <div class="panel">
+      <h2>What actually predicts a breakdown?</h2>
+      <div class="hint">Separation: how often a broken car scores higher than a healthy one on that column.
+        0.50 (the line) = no signal at all.</div>
+      <table id="cols"></table>
+      <div class="hint" id="weights" style="margin-top:8px"></div>
+    </div>
+    <div class="cols">
+      <div class="panel">
+        <h2>Watchlist: risky cars the 80% rule has NOT flagged yet</h2>
+        <div class="big" id="watch-claim"></div>
+        <div class="hint" id="watch-note"></div>
+        <table id="watch"></table>
+      </div>
+      <div class="panel">
+        <h2>Top 10 by risk score (0-100)</h2>
+        <div class="hint" id="top-note"></div>
+        <table id="top"></table>
+      </div>
+    </div>
+    <div class="hint">Honest caveat: the score is built and judged on the same 120 cars, so real-world results will be
+      somewhat weaker. With only 26 breakdowns, treat the watchlist hit rate as a signal to investigate, not a guarantee.</div>
   </section>
 </main>
 <footer>Wear comes from km_wachter.wear_percent, the due flag from km_wachter.needs_service, the totals from
@@ -116,6 +147,65 @@ function renderRadar() {
   }
 }
 
+const pct = (n, d) => (d ? Math.round((100 * n) / d) : 0) + "%";
+
+function fillTable(table, head, rows) {
+  table.replaceChildren();
+  const tr = el("tr");
+  head.forEach((h) => tr.append(el("th", "", h)));
+  table.append(tr);
+  rows.forEach((cells) => {
+    const r = el("tr");
+    cells.forEach((c) => {
+      const td = el("td");
+      if (c instanceof Node) td.append(c); else td.textContent = c;
+      r.append(td);
+    });
+    table.append(r);
+  });
+}
+
+function renderOracle() {
+  const labels = { km_since_service: "km since last service", avg_daily_km: "average km per day",
+    load_factor: "load factor", odometer_km: "total mileage (odometer)", age_years: "age in years" };
+  fillTable($("cols"), ["Column", "Broken cars", "Healthy cars", "Separation", "Used in score?"],
+    [...data.columns].sort((a, b) => b.separation - a.separation).map((c) => {
+      const bar = el("div", "bar" + (c.separates ? "" : " off"));
+      const fill = el("i"); fill.style.width = Math.min(100, c.separation * 100) + "%";
+      bar.append(fill);
+      const fmt = (v) => (v < 10 ? v.toFixed(2) : Math.round(v).toLocaleString());
+      return [labels[c.column] || c.column, fmt(c.broken_mean), fmt(c.healthy_mean),
+        (() => { const w = el("div"); w.style.display = "flex"; w.style.gap = "8px"; w.style.alignItems = "center";
+                 w.append(bar, el("span", "", c.separation.toFixed(2))); return w; })(),
+        el("span", "tag" + (c.separates ? "" : " off"), c.separates ? "YES" : "no signal")];
+    }));
+  $("weights").textContent = "Score weights: " + Object.entries(data.weights)
+    .map(([k, v]) => (labels[k] || k) + " " + Math.round(v * 100) + "%").join(", ") +
+    ". On its own the score separates broken from healthy cars at " + data.score_separation.toFixed(2) + " (0.5 = useless).";
+
+  const byRisk = [...data.cars].sort((a, b) => b.risk - a.risk);
+  const rest = data.cars.filter((c) => !c.due);
+  const watch = byRisk.filter((c) => !c.due).slice(0, 10);
+  const watchHits = watch.filter((c) => c.broke_down).length;
+  const others = rest.filter((c) => !watch.includes(c));
+  const restHits = others.filter((c) => c.broke_down).length;
+  $("watch-claim").replaceChildren(el("b", "", watchHits + " of these " + watch.length),
+    " later broke down (" + pct(watchHits, watch.length) + "), vs " + pct(restHits, others.length) +
+    " of the other " + others.length + " unflagged cars.");
+  $("watch-note").textContent = "The official rule only flags cars at or above " + data.rule.warn_at_percent +
+    "% wear. These cars are still below it, but the data says to look at them.";
+  const row = (c) => [c.id, c.wear.toFixed(0) + "%", c.risk.toFixed(0),
+    c.km_since_service.toLocaleString() + " km", c.avg_daily_km + " km/day",
+    c.broke_down ? el("span", "yes", "broke down") : "-"];
+  const head = ["Car", "Wear", "Risk", "Since service", "Daily", "Later"];
+  fillTable($("watch"), head, watch.map(row));
+
+  const top = byRisk.slice(0, 10);
+  $("top-note").textContent = top.filter((c) => c.due).length + " of the top 10 are already flagged by the 80% rule; " +
+    "the rule alone flagged " + data.broke_flagged_by_rule + " of the " + data.broke_total + " cars that later broke down.";
+  fillTable($("top"), head, top.map((c) => row(c)));
+}
+
 async function init() {
   data = await (await fetch("/api/fleet")).json();
   const r = data.rule;
@@ -128,6 +218,7 @@ async function init() {
   $("thr").addEventListener("input", renderRadar);
   $("find").addEventListener("input", renderRadar);
   renderRadar();
+  renderOracle();
 }
 init();
 </script>
